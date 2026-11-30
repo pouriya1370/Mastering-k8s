@@ -1,1 +1,177 @@
+we have 4 vm
+1 vm for ansible
+3 for k8s cluster 
+# Kubespray Kubernetes Cluster Installation Guide
 
+## 1. Introduction
+
+This document describes how to deploy a Kubernetes cluster using **Kubespray**, an Ansible-based tool for automating Kubernetes cluster installation and configuration.
+
+The installation uses Docker to run the Kubespray environment and Ansible to configure the master and worker nodes.
+
+## 2. Infrastructure and Network Configuration
+
+### 2.1. Ansible Host
+
+The Ansible host is responsible for executing deployment commands and managing Kubernetes nodes.
+
+| Role | IP Address |
+|---|---|
+| Ansible Server | `172.16.232.122` |
+
+### 2.2. Kubernetes Nodes
+
+The following servers are used as both Kubernetes control-plane and worker nodes.
+
+| Node Name | IP Address | Role |
+|---|---|---|
+| node1 | `172.16.232.100` | Master / Worker |
+| node2 | `172.16.232.101` | Master / Worker |
+| node3 | `172.16.232.102` | Master / Worker |
+
+**Note:** In this architecture, all three nodes participate in the control plane, etcd, and worker workloads.
+
+## 3. Prepare the Installation Environment
+
+### 3.1. Create the Working Directory
+
+Create the directory that will contain the Kubespray inventory configuration:
+
+```bash
+mkdir -p /opt/farshad/inventory
+cd /opt/farshad/
+```
+
+### 3.2. Run the Kubespray Docker Container
+
+Run the Kubespray container using version `v2.31.0`.
+
+```bash
+docker run --name farshad --rm -it \
+  --mount type=bind,source="$(pwd)"/inventory,dst=/inventory \
+  quay.io/kubespray/kubespray:v2.31.0 bash
+```
+
+**Explanation:**
+
+- `--name farshad`: Assigns a name to the container.
+- `--rm`: Automatically removes the container after it exits.
+- `-it`: Starts an interactive terminal session.
+- `--mount`: Mounts the host inventory directory into the container.
+- `quay.io/kubespray/kubespray:v2.31.0`: Specifies the Kubespray image and version.
+
+The inventory directory remains available on the host after the container exits.
+
+## 4. Configure the Kubernetes Inventory
+
+### 4.1. Create the Cluster Inventory
+
+Inside the Kubespray container, copy the sample inventory:
+
+```bash
+cp -r inventory/sample/ inventory/mycluster
+```
+
+This creates a dedicated inventory directory for the Kubernetes cluster.
+
+### 4.2. Configure the Inventory File
+
+Open the following file:
+
+```bash
+inventory/mycluster/inventory.ini
+```
+
+Configure the nodes as follows:
+
+```ini
+[kube_control_plane]
+node1 ansible_host=172.16.232.100  # ip=10.3.0.1 etcd_member_name=etcd1
+node2 ansible_host=172.16.232.101  # ip=10.3.0.2 etcd_member_name=etcd2
+node3 ansible_host=172.16.232.102  # ip=10.3.0.3 etcd_member_name=etcd3
+
+[etcd:children]
+kube_control_plane
+
+[kube_node]
+node1 ansible_host=172.16.232.100  # ip=10.3.0.1
+node2 ansible_host=172.16.232.101  # ip=10.3.0.2
+node3 ansible_host=172.16.232.102  # ip=10.3.0.3
+```
+
+### 4.3. Understanding the Inventory Groups
+
+| Group | Description |
+|---|---|
+| `kube_control_plane` | Defines the Kubernetes control-plane nodes. |
+| `etcd` | Defines the nodes participating in the etcd cluster. |
+| `kube_node` | Defines the Kubernetes worker nodes. |
+| `ansible_host` | Specifies the management IP address of each node. |
+
+**Important:** The `etcd_member_name` and `ip` values shown in the comments are examples. If these are required, they must be configured as actual Ansible host variables rather than comments.
+
+## 5. Deploy the Kubernetes Cluster
+
+After configuring the inventory, execute the following command inside the Kubespray container:
+
+```bash
+ansible-playbook \
+  -i inventory/mycluster/inventory.ini \
+  -u master \
+  -b \
+  -kK \
+  cluster.yml
+```
+
+### 5.1. Understanding the Ansible Command
+
+| Parameter | Description |
+|---|---|
+| `ansible-playbook` | Executes an Ansible playbook. |
+| `-i` | Specifies the inventory file. |
+| `-u master` | Uses the `master` SSH account to connect to remote nodes. |
+| `-b` | Enables privilege escalation (sudo). |
+| `-k` | Prompts for the SSH password. |
+| `-K` | Prompts for the sudo password. |
+| `cluster.yml` | The main Kubespray playbook used to deploy Kubernetes. |
+
+Ansible connects to all defined nodes and executes the required installation and configuration tasks.
+
+## 6. Installation Verification
+
+After the deployment completes successfully, connect to one of the control-plane nodes and verify the Kubernetes cluster:
+
+```bash
+kubectl get nodes -o wide
+```
+
+Check the status of system pods:
+
+```bash
+kubectl get pods -A
+```
+
+Check the cluster information:
+
+```bash
+kubectl cluster-info
+```
+
+All Kubernetes nodes should eventually reach the `Ready` state.
+
+## 7. Important Notes
+
+Before starting the installation, verify the following:
+
+- All Kubernetes nodes are reachable from the Ansible server.
+- SSH access using the `master` account is configured.
+- The `master` account has sudo privileges.
+- Hostname resolution is configured correctly.
+- Required network ports are accessible between cluster nodes.
+- Time synchronization is configured on all servers.
+- The required container runtime and Kubernetes dependencies can be installed or downloaded.
+- The selected Kubespray version is compatible with the intended Kubernetes version.
+
+---
+
+**End of Installation Guide**
